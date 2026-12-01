@@ -1,0 +1,55 @@
+CellFactor: Revolution -- PhysX fix v4.1 (no AGEIA PhysX card needed)
+=======================================================================
+
+Runs CellFactor's PhysX content without the old AGEIA PhysX card. It unlocks
+the three "Extreme Physics" maps and runs cloth and rigid bodies on the CPU.
+Fluids run on an NVIDIA GPU where possible, otherwise on the CPU.
+
+NEEDS
+-----
+* NVIDIA PhysX Legacy System Software (free download from NVIDIA). It
+  installs the PhysX engines the game and this fix use.
+* For GPU fluids, optional:
+  - A GeForce that runs 32-bit GPU PhysX (RTX 40 series or older).
+  - "PhysX processor" set to your GPU in the NVIDIA Control Panel.
+  - Step 3 below.
+
+INSTALL
+-------
+The game's System folder is usually
+  C:\Program Files (x86)\Timeline Interactive\Cellfactor Revolution\System
+
+1. In that folder, rename the game's own PhysXLoader.dll to
+   PhysXLoader.dll.original. That's your backup.
+2. Copy this PhysXLoader.dll into the folder.
+3. For GPU fluids only: copy Enable-4GB.cmd and Enable-4GB.ps1 into the
+   same folder and double-click Enable-4GB.cmd. It lets Reality.exe use
+   4 GB of memory instead of 2 GB, which the heavier maps need with GPU
+   fluids. It keeps a backup as Reality.exe.bak. Without this step,
+   fluids simply stay on the CPU.
+
+Windows may ask for administrator permission to copy into Program Files.
+
+UNINSTALL
+---------
+* Delete PhysXLoader.dll and rename PhysXLoader.dll.original back to
+  PhysXLoader.dll.
+* If you ran step 3, copy Reality.exe.bak over Reality.exe.
+
+SETTINGS
+--------
+On the first run the fix writes System\PhysXShim.ini, with every setting
+explained. Useful ones:
+* GpuFluids=0 keeps fluids on the CPU.
+* FluidMaxMotionLimit and FluidDynamicCollision speed up CPU fluids. They
+  matter on Eastern Weapons System Control.
+* PerfLog=1 logs physics timing.
+
+PROBLEMS?
+---------
+The fix logs what it does in System\physx_shim.log. Lines to look for:
+* "built-in loader" means the fix found NVIDIA's PhysX engine.
+* "runs on the GPU" means a fluid is running on the GPU.
+* "GPU fluids unavailable" is followed by the reason.
+
+Source and details: https://github.com/MarkPremier/Cellfactor-PhysX-Fix

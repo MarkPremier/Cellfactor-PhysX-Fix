@@ -28,11 +28,12 @@
 #include <stdlib.h>
 #include <stdarg.h>
 #include <tlhelp32.h>
+#pragma comment(lib, "advapi32.lib")   /* v4.1 built-in loader: registry */
 
 #ifdef HAVE_BRIDGE284
-#define SHIM_VERSION "CellFactor PhysX shim v4 (GPU fluids)"
+#define SHIM_VERSION "CellFactor PhysX shim v4.1 (GPU fluids)"
 #else
-#define SHIM_VERSION "CellFactor PhysX shim v4 (CPU only build)"
+#define SHIM_VERSION "CellFactor PhysX shim v4.1 (CPU only build)"
 #endif
 
 // ---------------------------------------------------------------- config/log
@@ -682,9 +683,87 @@ static FARPROC Real(const char* name)
     return p;
 }
 
+// v4.1 built-in loader: does what the game's AGEIA PhysXLoader.dll (2.6.3) does, so
+// installing is just copying this DLL over the game's. Used when real_PhysXLoader.dll
+// (the original, renamed: the older install method) isn't there. The AGEIA loader:
+// engine = <HKLM\SOFTWARE\AGEIA Technologies "PhysXCore Path">\v<maj>.<min>.<fix>\PhysXCore.dll
+// (cooking: PhysXCooking.dll there); Nx* -> the engine's Np* exports; for versions
+// above 2.6.1 the create error goes to the 5th argument; releasing the last SDK frees
+// the engine (NpReleasePhysicsSDK returns the remaining count).
+typedef int   (__cdecl *NpReleaseFn)(void*);
+typedef void* (__cdecl *NpGetFn)(void);
+typedef void* (__cdecl *CookIfFn)(unsigned);
+static HMODULE g_npCore, g_npCook;
+static void*   g_npSdk;
+
+static bool EnginePath(unsigned ver, const char* file, char* out)
+{
+    char base[MAX_PATH] = "";
+    HKEY k;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SOFTWARE\\AGEIA Technologies", 0, KEY_READ | KEY_WOW64_32KEY, &k) == ERROR_SUCCESS) {
+        DWORD type = 0, n = sizeof(base) - 1;
+        if (RegQueryValueExA(k, "PhysXCore Path", NULL, &type, (BYTE*)base, &n) != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ)) n = 0;
+        base[n < sizeof(base) ? n : sizeof(base) - 1] = 0;
+        RegCloseKey(k);
+    }
+    if (!base[0]) {                                  // not registered: NVIDIA's default folder
+        char pf[MAX_PATH];
+        if (!GetEnvironmentVariableA("ProgramFiles(x86)", pf, MAX_PATH) && !GetEnvironmentVariableA("ProgramFiles", pf, MAX_PATH)) return false;
+        _snprintf(base, MAX_PATH, "%s\\NVIDIA Corporation\\PhysX\\Engine", pf); base[MAX_PATH - 1] = 0;
+    }
+    size_t l = strlen(base);
+    while (l && (base[l - 1] == '\\' || base[l - 1] == ' ')) base[--l] = 0;
+    _snprintf(out, MAX_PATH, "%s\\v%u.%u.%u\\%s", base, (ver >> 24) & 0xFF, (ver >> 16) & 0xFF, (ver >> 8) & 0xFF, file);
+    out[MAX_PATH - 1] = 0;
+    return true;
+}
+
+static void* __cdecl Bi_CreateSdk(unsigned ver, void* alloc, void* stream, const void* desc, int* err)
+{
+    if (!g_npCore) {
+        char p[MAX_PATH];
+        if (EnginePath(ver, "PhysXCore.dll", p)) {
+            g_npCore = LoadLibraryA(p);
+            if (!g_npCore) Log("ERROR: could not load %s (%lu) -- is NVIDIA's PhysX Legacy System Software installed?", p, GetLastError());
+        }
+    }
+    CreateSdkFn np = g_npCore ? (CreateSdkFn)GetProcAddress(g_npCore, "NpCreatePhysicsSDK") : NULL;
+    if (!np) { if (ver > 0x02060100 && err) *err = 1; return NULL; }   // NXCE_PHYSX_NOT_FOUND
+    int e = 0;
+    void* sdk = np(ver, alloc, stream, desc, &e);
+    g_npSdk = sdk;
+    if (ver > 0x02060100 && err) *err = e;
+    return sdk;
+}
+static void* __cdecl Bi_CreateSdkId(unsigned ver, char*, char*, char*, char*, void* alloc, void* stream, const void* desc, int* err)
+{
+    return Bi_CreateSdk(ver, alloc, stream, desc, err);
+}
+static void __cdecl Bi_Release(void* sdk)
+{
+    if (!sdk) return;
+    if (g_npSdk) {
+        NpReleaseFn r = g_npCore ? (NpReleaseFn)GetProcAddress(g_npCore, "NpReleasePhysicsSDK") : NULL;
+        if (!r || r(sdk) != 0) return;               // still referenced
+    }
+    g_npSdk = NULL;
+    if (g_npCore) { FreeLibrary(g_npCore); g_npCore = NULL; }
+}
+static void* NpGet(const char* name) { NpGetFn f = g_npCore ? (NpGetFn)GetProcAddress(g_npCore, name) : NULL; return f ? f() : NULL; }
+static void* __cdecl Bi_GetFoundation()  { return NpGet("NpGetFoundationSDK"); }
+static void* __cdecl Bi_GetPhysicsSDK()  { return NpGet("NpGetPhysicsSDK"); }
+static void* __cdecl Bi_GetAllocator()   { return NpGet("NpGetPhysicsSDKAllocator"); }
+static void* __cdecl Bi_GetUtilLib()     { return NpGet("NpGetUtilLib"); }
+static void* __cdecl Bi_GetCooking(unsigned ver)
+{
+    if (!g_npCook) { char p[MAX_PATH]; if (EnginePath(ver, "PhysXCooking.dll", p)) g_npCook = LoadLibraryA(p); }
+    CookIfFn f = g_npCook ? (CookIfFn)GetProcAddress(g_npCook, "NxGetCookingInterface") : NULL;
+    return f ? f(ver) : NULL;
+}
+
 extern "C" void* __cdecl NxCreatePhysicsSDK(unsigned ver, void* alloc, void* stream, const void* desc, int* err)
 {
-    CreateSdkFn f = (CreateSdkFn)Real("NxCreatePhysicsSDK");
+    CreateSdkFn f = g_real ? (CreateSdkFn)Real("NxCreatePhysicsSDK") : Bi_CreateSdk;
     void* sdk = f ? f(ver, alloc, stream, desc, err) : NULL;
     Log("NxCreatePhysicsSDK(ver=0x%08X) -> %p err=%d", ver, sdk, err ? *err : 0);
     PatchSdk(sdk);
@@ -694,7 +773,7 @@ extern "C" void* __cdecl NxCreatePhysicsSDK(unsigned ver, void* alloc, void* str
 extern "C" void* __cdecl NxCreatePhysicsSDKWithID(unsigned ver, char* company, char* app, char* appVer, char* user,
                                                   void* alloc, void* stream, const void* desc, int* err)
 {
-    CreateSdkIdFn f = (CreateSdkIdFn)Real("NxCreatePhysicsSDKWithID");
+    CreateSdkIdFn f = g_real ? (CreateSdkIdFn)Real("NxCreatePhysicsSDKWithID") : Bi_CreateSdkId;
     void* sdk = f ? f(ver, company, app, appVer, user, alloc, stream, desc, err) : NULL;
     Log("NxCreatePhysicsSDKWithID(ver=0x%08X) -> %p err=%d", ver, sdk, err ? *err : 0);
     PatchSdk(sdk);
@@ -746,8 +825,20 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID)
 
         char real[MAX_PATH];
         _snprintf(real, MAX_PATH, "%sreal_PhysXLoader.dll", g_dir);
-        g_real = LoadLibraryA(real);
-        Log("real loader %s -> %p (err %lu)", real, g_real, g_real ? 0 : GetLastError());
+        g_real = GetFileAttributesA(real) != INVALID_FILE_ATTRIBUTES ? LoadLibraryA(real) : NULL;
+        if (g_real) Log("real loader %s -> %p", real, g_real);
+        else {
+            // v4.1: no renamed original -- the shim loads NVIDIA's PhysX engine itself
+            char p[MAX_PATH];
+            Log("no real_PhysXLoader.dll: built-in loader (engine for 2.6.4: %s)", EnginePath(0x02060400, "PhysXCore.dll", p) ? p : "?");
+            p_NxGetCookingLib          = (FARPROC)Bi_GetCooking;
+            p_NxGetCookingLibWithID    = (FARPROC)Bi_GetCooking;   // (ver, ids...) -- cdecl, extra args ignored
+            p_NxGetFoundationSDK       = (FARPROC)Bi_GetFoundation;
+            p_NxGetPhysicsSDK          = (FARPROC)Bi_GetPhysicsSDK;
+            p_NxGetPhysicsSDKAllocator = (FARPROC)Bi_GetAllocator;
+            p_NxGetUtilLib             = (FARPROC)Bi_GetUtilLib;
+            p_NxReleasePhysicsSDK      = (FARPROC)Bi_Release;
+        }
         if (g_real) {
             p_NxGetCookingLib          = Real("NxGetCookingLib");
             p_NxGetCookingLibWithID    = Real("NxGetCookingLibWithID");

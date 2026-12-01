@@ -2,3 +2,4 @@ PhysXLoader.dll
 *.obj
 *.exp
 *.lib
+dist/

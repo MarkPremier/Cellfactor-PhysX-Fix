@@ -164,19 +164,28 @@ What the GPU twin doesn't do:
 
 ## Install
 
-Files go in `...\Cellfactor Revolution\System\`:
+Download the zip from the [Releases](../../releases) page. It contains the built
+`PhysXLoader.dll`, `INSTALL.txt` and the 4 GB script. Files go in
+`...\Cellfactor Revolution\System\`:
 
-1. Rename the game's original `PhysXLoader.dll` to `real_PhysXLoader.dll`.
-2. Copy this `PhysXLoader.dll` in.
-3. The NVIDIA PhysX legacy system software must be installed (it provides
+1. Rename the game's `PhysXLoader.dll` to `PhysXLoader.dll.original` (a backup).
+2. Copy the new `PhysXLoader.dll` in. That's all: since v4.1 the shim loads
+   NVIDIA's PhysX engine itself. It reads `PhysXCore Path` from
+   `HKLM\SOFTWARE\AGEIA Technologies` and loads `v2.6.4\PhysXCore.dll`, as the
+   AGEIA loader did. If an older install left `real_PhysXLoader.dll` (the
+   original, renamed) in the folder, the shim still uses that.
+3. NVIDIA's PhysX legacy system software must be installed. It provides
    `Engine\v2.6.4\PhysXCore.dll`, and the 2.8.4 GPU runtime under `Engine\` and
-   `Common\`).
-4. For GPU fluids, set the large-address-aware flag in `Reality.exe` (keep a
-   backup, e.g. `Reality.exe.bak`): bit `0x20` of the PE file header
-   characteristics. Any "4 GB patch" tool does this.
+   `Common\`.
+4. For GPU fluids, double-click `Enable-4GB.cmd` in the same folder. It sets the
+   large-address-aware flag in `Reality.exe` (bit `0x20` of the PE file header
+   characteristics) and keeps a backup as `Reality.exe.bak`. Without the flag,
+   fluids stay on the CPU.
 
-Uninstall: copy `PhysXLoader.dll.original` (or `real_PhysXLoader.dll`) back
-over `PhysXLoader.dll`, and `Reality.exe.bak` over `Reality.exe`.
+Uninstall: put `PhysXLoader.dll.original` back as `PhysXLoader.dll`, and copy
+`Reality.exe.bak` over `Reality.exe`.
+
+The release files are kept in `release/` in this repo.
 
 ## Settings — `System\PhysXShim.ini` (created on first run)
 
