@@ -1,0 +1,4 @@
+PhysXLoader.dll
+*.obj
+*.exp
+*.lib
